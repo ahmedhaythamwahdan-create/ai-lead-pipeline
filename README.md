@@ -1,27 +1,32 @@
 # AI Lead Research & Qualification Pipeline
 
-A B2B lead research and qualification service built with **FastAPI**, **Pydantic v2**, and **SQLite**. It runs traceable deterministic tools, enforces strict structured JSON outputs with safe fallback validation, persists leads sorted by ICP fit score, and tracks latency and estimated token cost per prospect.
+A flagship B2B lead qualification service built with **FastAPI**, **Pydantic v2**, and **SQLite**. It runs traceable deterministic tools, grades every prospect across a **6-parameter weighted rubric (0–100 + Grade A–D)**, flags disqualification risks, recommends the best outreach channel, and tracks token/latency/cost telemetry.
+
+## 6-Parameter Grading Rubric (100 Points)
+
+| Parameter | Weight | What It Evaluates |
+| :--- | :---: | :--- |
+| **ICP & Signal Alignment** | 0–25 | Core domain cues (`B2B SaaS`, `Customer Support`, `AI / Automation`, `Sales & Outbound`, `Data & Analytics`) |
+| **Company Size Fit** | 0–20 | Growth (`20–200` = 20), Mid-Market (`201–1000` = 18), Enterprise (`14`), Startup (`7`) |
+| **Pain & Urgency** | 0–20 | Operational pain cues (`manual`, `bottleneck`, `backlog`, `high volume`, `churn`, `cost`, `slow`) |
+| **Buying Readiness** | 0–15 | Active timing cues (`series a/b`, `funded`, `expanding`, `looking to`, `automate`, `reduce`) |
+| **Data Confidence** | 0–10 | Profile completeness (valid URL, explicit headcount, descriptive context length) |
+| **Geo & Bilingual Fit** | 0–10 | MENA/Arabic/bilingual match (`10`), global market (`6`), local/unspecified (`3`) |
+
+Outputs also include: `grade` (`A`/`B`/`C`/`D`), `disqualification_risks`, `recommended_channel`, `next_best_action`, `suggested_subject_line`, and `tool_trace`.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI[B2B Dashboard UI] --> API[FastAPI /api/leads/qualify]
+    UI[Pipeline Board UI] --> API[FastAPI /api/leads/qualify]
     API --> T1[Tool: detect_tech_signals]
     API --> T2[Tool: estimate_company_size]
-    API --> T3[Tool: calculate_icp_score]
-    T1 & T2 & T3 --> LLM[Structured Output: Pydantic Schema]
+    API --> T3[Tool: calculate_icp_score 6-Param]
+    T1 & T2 & T3 --> LLM[Pydantic LeadQualification JSON]
     LLM --> DB[(SQLite: leads + tool_trace)]
     DB --> UI
 ```
-
-## Key AI Engineering Features
-
-- **Structured LLM Outputs (Pydantic v2)**: Guarantees valid `LeadQualification` JSON (`fit_score`, `priority_tier`, `pain_points`, `recommended_outreach_angle`, `suggested_subject_line`).
-- **Traceable Tool Calling**: Every tool execution (`detect_tech_signals`, `estimate_company_size`, `calculate_icp_score`) is saved and inspectable directly in the UI.
-- **Persistence & Observability**: SQLite storage with per-lead latency, token counts, provider label, and estimated USD cost.
-- **One-Click Demo Data**: Seed 5 realistic B2B prospects with `Seed 5 Sample Leads`.
-- **Optional Live LLM**: Works out of the box locally; set `LLM_PROVIDER=openai` and `OPENAI_API_KEY` in `.env` for live model synthesis with automatic fallback on validation/network error.
 
 ## Quickstart
 
@@ -30,14 +35,11 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 
-# Run dashboard & API (http://localhost:8001)
 uvicorn app.main:app --reload --port 8001
-
-# Run tests
 pytest -v
 ```
 
 ## Trade-offs & Next Steps
 
-- **SQLite vs. PostgreSQL**: SQLite keeps the demo zero-setup; swap `app/db.py` to **Supabase/Postgres** for multi-user deployment.
-- **Input Enrichment**: Currently qualifies pasted notes/descriptions; adding a safe URL fetcher and rate-limited queue would automate website research.
+- **SQLite vs. PostgreSQL**: SQLite keeps local setup zero-friction; swap `app/db.py` to **Supabase/Postgres** for multi-user deployment.
+- **Input Enrichment**: Qualifies pasted notes/descriptions; adding an async URL fetcher would automate website research.

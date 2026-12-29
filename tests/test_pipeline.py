@@ -1,8 +1,7 @@
-"""Pytest suite for the AI Lead Research & Qualification Pipeline."""
+"""Pytest suite for the multi-parameter AI Lead Research & Qualification Pipeline."""
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.schemas import LeadInput
 from app.tools import calculate_icp_score, detect_tech_signals, estimate_company_size
 
 client = TestClient(app)
@@ -22,13 +21,24 @@ def test_estimate_company_size():
     assert "Growth" in res["estimated_band"]
 
 
-def test_calculate_icp_score_hot_vs_cold():
-    hot = calculate_icp_score(["B2B SaaS", "Customer Support", "AI / Automation"], "Growth (20-200)", "manual high volume backlog")
-    cold = calculate_icp_score([], "Startup (1-19)", "local neighborhood store")
+def test_calculate_icp_score_six_parameters_sum_to_total():
+    hot = calculate_icp_score(
+        ["B2B SaaS", "Customer Support", "AI / Automation", "MENA / Multilingual"],
+        "Growth (20-200)",
+        "Fast-growing platform with 85 employees facing manual high volume backlog and looking to automate.",
+        website="https://example.com",
+        explicit_headcount=85,
+    )
+    assert len(hot["score_breakdown"]) == 6
+    assert sum(p["score"] for p in hot["score_breakdown"]) == hot["fit_score"]
     assert hot["priority_tier"] == "Hot"
-    assert hot["fit_score"] >= 75
+    assert hot["grade"] == "A"
+    assert hot["recommended_channel"] == "LinkedIn + Cold Email"
+
+    cold = calculate_icp_score([], "Startup (1-19)", "local bakery selling bread", website="")
     assert cold["priority_tier"] == "Cold"
-    assert cold["fit_score"] < 50
+    assert cold["grade"] == "D"
+    assert len(cold["disqualification_risks"]) >= 3
 
 
 def test_qualify_and_delete_api():
@@ -37,12 +47,15 @@ def test_qualify_and_delete_api():
         json={
             "company_name": "TestCloud AI",
             "website": "https://testcloud.example.com",
-            "description": "Fast-growing B2B SaaS with 80 employees automating customer support tickets with AI workflows and reducing manual bottlenecks.",
+            "description": "Fast-growing B2B SaaS with 80 employees automating customer support tickets with AI workflows and reducing manual bottlenecks in MENA.",
         },
     )
     assert resp.status_code == 200
     data = resp.json()
-    assert data["qualification"]["priority_tier"] == "Hot"
+    q = data["qualification"]
+    assert q["priority_tier"] == "Hot"
+    assert q["grade"] == "A"
+    assert len(q["score_breakdown"]) == 6
     assert len(data["tool_trace"]) == 3
 
     lead_id = data["id"]

@@ -1,4 +1,4 @@
-"""Deterministic tool functions executed during lead qualification."""
+"""Deterministic tool functions with 6-parameter weighted B2B lead grading."""
 from __future__ import annotations
 
 import re
@@ -11,6 +11,15 @@ SIGNAL_KEYWORDS = {
     "Data & Analytics": ["analytics", "sql", "data", "dashboard", "warehouse", "bi"],
     "MENA / Multilingual": ["arabic", "mena", "bilingual", "multilingual", "egypt", "dubai", "global"],
 }
+
+PAIN_KEYWORDS = [
+    "manual", "slow", "high volume", "churn", "backlog", "cost", "scale", "bottleneck", "hiring", "delay"
+]
+
+BUYING_READINESS_KEYWORDS = [
+    "series a", "series b", "funded", "expanding", "looking to", "evaluating",
+    "reduce", "automate", "improve", "fast-growing", "scaling", "urgent", "budget", "lower"
+]
 
 
 def detect_tech_signals(description: str, website: str = "") -> dict:
@@ -48,31 +57,106 @@ def estimate_company_size(description: str) -> dict:
     return {"estimated_band": "Unknown (verify manually)", "explicit_headcount": None}
 
 
-def calculate_icp_score(signals: list[str], size_band: str, description: str) -> dict:
-    """Score prospect alignment deterministically against the ICP rubric."""
-    score = 30
-    score += min(len(signals) * 12, 48)
-    if "Growth" in size_band or "Mid-Market" in size_band:
-        score += 18
+def evaluate_buying_readiness(description: str, website: str = "") -> dict:
+    """Assess urgency, readiness cues, and profile completeness for outreach timing."""
+    text = description.lower()
+    pain_hits = [w for w in PAIN_KEYWORDS if w in text]
+    readiness_hits = [w for w in BUYING_READINESS_KEYWORDS if w in text]
+    completeness_points = 0
+    if website.strip().startswith("http"):
+        completeness_points += 4
+    if re.search(r"\d{1,5}\s*\+?\s*(employees|staff|people|agents|team members)", text):
+        completeness_points += 3
+    if len(description.strip()) >= 80:
+        completeness_points += 3
+    return {
+        "pain_keywords": pain_hits,
+        "readiness_signals": readiness_hits,
+        "completeness_points": completeness_points,
+    }
+
+
+def calculate_icp_score(
+    signals: list[str],
+    size_band: str,
+    description: str,
+    website: str = "",
+    explicit_headcount: int | None = None,
+) -> dict:
+    """Compute a 6-parameter weighted B2B fit score (max 100) with grade and risks."""
+    readiness = evaluate_buying_readiness(description, website)
+    text = description.lower()
+
+    # 1. ICP & Signal Alignment (0-25)
+    core_signals = [s for s in signals if s != "MENA / Multilingual"]
+    icp_pts = min(len(core_signals) * 8 + (3 if core_signals else 0), 25)
+
+    # 2. Company Size Fit (0-20)
+    if "Growth" in size_band:
+        size_pts = 20
+    elif "Mid-Market" in size_band:
+        size_pts = 18
     elif "Enterprise" in size_band:
-        score += 12
+        size_pts = 14
     elif "Startup" in size_band:
-        score += 6
-
-    pain_indicators = ["manual", "slow", "high volume", "churn", "backlog", "cost", "scale", "bottleneck", "hiring"]
-    pain_hits = [w for w in pain_indicators if w in description.lower()]
-    score += min(len(pain_hits) * 4, 12)
-
-    fit_score = max(0, min(score, 100))
-    if fit_score >= 75:
-        tier = "Hot"
-    elif fit_score >= 50:
-        tier = "Warm"
+        size_pts = 7
     else:
-        tier = "Cold"
+        size_pts = 6
+
+    # 3. Pain & Urgency (0-20)
+    pain_pts = min(len(readiness["pain_keywords"]) * 6 + (2 if readiness["pain_keywords"] else 0), 20)
+
+    # 4. Buying Readiness (0-15)
+    ready_pts = min(len(readiness["readiness_signals"]) * 5, 15)
+
+    # 5. Data Confidence / Completeness (0-10)
+    data_pts = readiness["completeness_points"]
+
+    # 6. Geo / Bilingual Fit (0-10)
+    geo_pts = 10 if "MENA / Multilingual" in signals else (6 if any(w in text for w in ["europe", "us", "canada", "uk", "global", "remote"]) else 3)
+
+    breakdown = [
+        {"name": "ICP & Signal Alignment", "score": icp_pts, "max_score": 25, "rationale": f"{len(core_signals)} core buying signal(s) matched"},
+        {"name": "Company Size Fit", "score": size_pts, "max_score": 20, "rationale": size_band},
+        {"name": "Pain & Urgency", "score": pain_pts, "max_score": 20, "rationale": f"{len(readiness['pain_keywords'])} pain cue(s): {', '.join(readiness['pain_keywords']) or 'none'}"},
+        {"name": "Buying Readiness", "score": ready_pts, "max_score": 15, "rationale": f"{len(readiness['readiness_signals'])} timing cue(s): {', '.join(readiness['readiness_signals'][:3]) or 'none'}"},
+        {"name": "Data Confidence", "score": data_pts, "max_score": 10, "rationale": f"website={'yes' if website.strip() else 'no'}, headcount={'explicit' if explicit_headcount else 'inferred'}"},
+        {"name": "Geo & Bilingual Fit", "score": geo_pts, "max_score": 10, "rationale": "MENA/multilingual match" if geo_pts == 10 else ("Global market" if geo_pts == 6 else "Local / unspecified")},
+    ]
+
+    fit_score = max(0, min(sum(p["score"] for p in breakdown), 100))
+
+    if fit_score >= 75:
+        tier, grade, channel = "Hot", "A", "LinkedIn + Cold Email"
+        next_action = "Book discovery call within 24h using tailored ROI audit."
+    elif fit_score >= 55:
+        tier, grade, channel = "Warm", "B", "Cold Email"
+        next_action = "Send 2-step value sequence and enrich missing headcount/tech data."
+    elif fit_score >= 40:
+        tier, grade, channel = "Cold", "C", "Low-Touch Nurture"
+        next_action = "Add to monthly newsletter or re-evaluate after funding/hiring."
+    else:
+        tier, grade, channel = "Cold", "D", "Low-Touch Nurture"
+        next_action = "Disqualify from active outbound queue to save SDR bandwidth."
+
+    risks: list[str] = []
+    if len(core_signals) == 0:
+        risks.append("No core B2B/AI/support signals detected.")
+    if "Startup" in size_band or "Unknown" in size_band:
+        risks.append("Small or unverified team size may limit deal value.")
+    if not readiness["pain_keywords"]:
+        risks.append("No explicit operational pain or urgency indicators.")
+    if not website.strip():
+        risks.append("Missing website URL — manual domain verification needed.")
 
     return {
         "fit_score": fit_score,
         "priority_tier": tier,
-        "pain_keywords_found": pain_hits,
+        "grade": grade,
+        "score_breakdown": breakdown,
+        "disqualification_risks": risks,
+        "recommended_channel": channel,
+        "next_best_action": next_action,
+        "pain_keywords_found": readiness["pain_keywords"],
+        "readiness_signals_found": readiness["readiness_signals"],
     }

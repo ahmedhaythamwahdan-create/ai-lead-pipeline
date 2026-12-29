@@ -8,7 +8,7 @@ import time
 import httpx
 from pydantic import ValidationError
 
-from app.schemas import LeadInput, LeadQualification, ToolCallTrace
+from app.schemas import LeadInput, LeadQualification, ScoreParameter, ToolCallTrace
 from app.tools import calculate_icp_score, detect_tech_signals, estimate_company_size
 
 MODEL_PRICING_PER_1K = {
@@ -47,16 +47,22 @@ def _local_structured_synthesis(
     return LeadQualification(
         fit_score=score_res["fit_score"],
         priority_tier=score_res["priority_tier"],
+        grade=score_res["grade"],
         company_size_estimate=size_res["estimated_band"],
         detected_signals=signals,
         pain_points=pain_points,
+        score_breakdown=[ScoreParameter(**p) for p in score_res["score_breakdown"]],
+        disqualification_risks=score_res["disqualification_risks"],
+        recommended_channel=score_res["recommended_channel"],
+        next_best_action=score_res["next_best_action"],
         recommended_outreach_angle=(
             f"Lead with a concise ROI case study around {primary_signal.lower()} and offer a 15-minute workflow audit."
         ),
         suggested_subject_line=f"Quick idea for {lead.company_name}'s {primary_signal.lower()} workflow",
         reasoning=(
-            f"Matched {len(signals)} signal(s) ({', '.join(signals) or 'none'}) with estimated size "
-            f"'{size_res['estimated_band']}' and {len(pain_hits)} pain indicator(s)."
+            f"Grade {score_res['grade']} ({score_res['fit_score']}/100): matched {len(signals)} signal(s), "
+            f"size '{size_res['estimated_band']}', {len(pain_hits)} pain cue(s), "
+            f"{len(score_res['readiness_signals_found'])} buying readiness cue(s)."
         ),
     )
 
@@ -68,7 +74,13 @@ def qualify_lead(lead: LeadInput) -> tuple[LeadQualification, list[ToolCallTrace
     # Step 1: Deterministic tool calls (traceable in UI and logs)
     signals_res = detect_tech_signals(lead.description, lead.website)
     size_res = estimate_company_size(lead.description)
-    score_res = calculate_icp_score(signals_res["signals"], size_res["estimated_band"], lead.description)
+    score_res = calculate_icp_score(
+        signals=signals_res["signals"],
+        size_band=size_res["estimated_band"],
+        description=lead.description,
+        website=lead.website,
+        explicit_headcount=size_res["explicit_headcount"],
+    )
 
     tool_trace = [
         ToolCallTrace(
@@ -84,7 +96,13 @@ def qualify_lead(lead: LeadInput) -> tuple[LeadQualification, list[ToolCallTrace
         ToolCallTrace(
             tool_name="calculate_icp_score",
             arguments={"signals": signals_res["signals"], "size_band": size_res["estimated_band"]},
-            result=score_res,
+            result={
+                "fit_score": score_res["fit_score"],
+                "grade": score_res["grade"],
+                "priority_tier": score_res["priority_tier"],
+                "parameters": len(score_res["score_breakdown"]),
+                "risks": len(score_res["disqualification_risks"]),
+            },
         ),
     ]
 
