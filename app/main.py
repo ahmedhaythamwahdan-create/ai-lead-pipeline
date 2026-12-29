@@ -1,0 +1,86 @@
+"""FastAPI backend for the AI Lead Research & Qualification Pipeline."""
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+
+from app.db import delete_lead, init_db, list_leads, save_lead
+from app.pipeline import qualify_lead
+from app.schemas import LeadInput, LeadRecord
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="AI Lead Research & Qualification Pipeline",
+    version="1.0.0",
+    description="Structured LLM output (Pydantic), tool calling traces, SQLite persistence, and cost tracking.",
+    lifespan=lifespan,
+)
+
+
+@app.get("/", include_in_schema=False)
+def serve_ui() -> FileResponse:
+    return FileResponse(BASE_DIR / "static" / "index.html")
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    leads = list_leads()
+    return {"status": "ok", "total_leads": len(leads)}
+
+
+@app.get("/api/leads", response_model=list[LeadRecord])
+def get_leads() -> list[LeadRecord]:
+    return list_leads()
+
+
+@app.post("/api/leads/qualify", response_model=LeadRecord)
+def qualify_and_save(lead: LeadInput) -> LeadRecord:
+    qualification, trace, metrics = qualify_lead(lead)
+    return save_lead(
+        company_name=lead.company_name,
+        website=lead.website,
+        description=lead.description,
+        qualification=qualification,
+        tool_trace=trace,
+        **metrics,
+    )
+
+
+@app.post("/api/leads/seed")
+def seed_sample_leads() -> dict[str, Any]:
+    samples = json.loads((BASE_DIR / "sample_leads.json").read_text(encoding="utf-8"))
+    created: list[LeadRecord] = []
+    for raw in samples:
+        lead = LeadInput(**raw)
+        qualification, trace, metrics = qualify_lead(lead)
+        created.append(
+            save_lead(
+                company_name=lead.company_name,
+                website=lead.website,
+                description=lead.description,
+                qualification=qualification,
+                tool_trace=trace,
+                **metrics,
+            )
+        )
+    return {"seeded": len(created)}
+
+
+@app.delete("/api/leads/{lead_id}")
+def remove_lead(lead_id: int) -> dict[str, Any]:
+    if not delete_lead(lead_id):
+        raise HTTPException(status_code=404, detail="Lead not found")
+    return {"deleted": lead_id}

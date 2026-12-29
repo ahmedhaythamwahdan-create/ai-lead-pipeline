@@ -1,0 +1,27 @@
+[
+  {
+    "company_name": "NileDesk Support Cloud",
+    "website": "https://niledesk.example.com",
+    "description": "Fast-growing B2B SaaS customer support platform with 85 employees serving MENA and European e-commerce brands. Experiencing high ticket volume, manual triage bottlenecks, and bilingual Arabic/English support demand."
+  },
+  {
+    "company_name": "RevPulse Outbound",
+    "website": "https://revpulse.example.com",
+    "description": "Series A sales engagement SaaS helping SDR teams automate CRM workflows in HubSpot and Salesforce. 60 employees looking to reduce manual prospect research time and lower customer churn."
+  },
+  {
+    "company_name": "Helix Analytics Studio",
+    "website": "https://helixbi.example.com",
+    "description": "Mid-size data warehouse and analytics platform with 140 staff building SQL dashboards and AI copilot features for enterprise finance teams."
+  },
+  {
+    "company_name": "Cedar Bakery Co.",
+    "website": "https://cedarbakery.example.com",
+    "description": "Local neighborhood artisan bakery with 12 staff selling fresh sourdough bread and pastries directly in store."
+  },
+  {
+    "company_name": "Atlas Telecom Retention",
+    "website": "https://atlastel.example.com",
+    "description": "Global telecom BPO with 600 agents handling customer service, retention, and technical helpdesk tickets with high cost pressure and slow manual QA."
+  }
+]
