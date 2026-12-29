@@ -28,6 +28,33 @@ class ScoreParameter(BaseModel):
     rationale: str
 
 
+class ResearchRequest(BaseModel):
+    website: str = Field(..., min_length=4, max_length=300)
+    company_name: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=1000)
+
+
+class DecisionMaker(BaseModel):
+    name: str
+    position: str
+    source: str
+
+
+class ResearchDossier(BaseModel):
+    company_name: str
+    website: str
+    domain: str
+    pages_scanned: list[str]
+    summary: str
+    social_links: dict[str, str]
+    tech_stack: list[str]
+    buying_intent_evidence: list[str]
+    decision_makers: list[DecisionMaker]
+    search_links: dict[str, str]
+    web_search_highlights: list[str] = Field(default_factory=list)
+    external_search_mode: str = "xray-links-only"
+
+
 class LeadQualification(BaseModel):
     fit_score: int = Field(..., ge=0, le=100, description="Weighted composite ICP fit score (0-100)")
     priority_tier: Literal["Hot", "Warm", "Cold"]
@@ -42,6 +69,7 @@ class LeadQualification(BaseModel):
     recommended_outreach_angle: str
     suggested_subject_line: str
     reasoning: str
+    research_dossier: ResearchDossier | None = None
 
 
 class LeadRecord(BaseModel):

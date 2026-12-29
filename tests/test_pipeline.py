@@ -2,6 +2,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.researcher import extract_research_from_html, is_safe_public_url
 from app.tools import calculate_icp_score, detect_tech_signals, estimate_company_size
 
 client = TestClient(app)
@@ -61,3 +62,53 @@ def test_qualify_and_delete_api():
     lead_id = data["id"]
     del_resp = client.delete(f"/api/leads/{lead_id}")
     assert del_resp.status_code == 200
+
+
+def test_ssrf_guard_blocks_localhost_and_private_ips():
+    ok, _ = is_safe_public_url("http://127.0.0.1:8000/admin")
+    assert ok is False
+    ok_local, _ = is_safe_public_url("http://localhost:8080")
+    assert ok_local is False
+    ok_scheme, _ = is_safe_public_url("file:///etc/passwd")
+    assert ok_scheme is False
+
+
+def test_extract_research_from_html_finds_socials_intent_and_people():
+    home_html = """
+    <html>
+      <head>
+        <title>Acme Support Cloud | AI Helpdesk</title>
+        <meta name="description" content="B2B SaaS platform automating customer support with AI agents." />
+        <script src="https://widget.intercom.io/widget/abc"></script>
+      </head>
+      <body>
+        <a href="https://www.linkedin.com/company/acme-support">LinkedIn</a>
+        <a href="https://x.com/acmesupport">X</a>
+        <p>We're hiring! Book a demo today to automate ticket volume.</p>
+      </body>
+    </html>
+    """
+    team_html = """
+    <html><body>
+      <p>Sara Mansour — CEO</p>
+      <p>Karim Adel - Head of Sales</p>
+      <script type="application/ld+json">
+        {"@type": "Person", "name": "Omar Hassan", "jobTitle": "CTO"}
+      </script>
+    </body></html>
+    """
+    dossier = extract_research_from_html(
+        "https://acmesupport.example.com",
+        {
+            "https://acmesupport.example.com": home_html,
+            "https://acmesupport.example.com/team": team_html,
+        },
+    )
+    assert dossier["company_name"] == "Acme Support Cloud"
+    assert "linkedin" in dossier["social_links"]
+    assert "x" in dossier["social_links"]
+    assert "Intercom" in dossier["tech_stack"]
+    assert any("Hiring signal" in item for item in dossier["buying_intent_evidence"])
+    names = {p["name"] for p in dossier["decision_makers"]}
+    assert {"Sara Mansour", "Karim Adel", "Omar Hassan"}.issubset(names)
+    assert "linkedin_decision_makers" in dossier["search_links"]

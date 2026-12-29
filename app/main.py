@@ -11,7 +11,8 @@ from fastapi.responses import FileResponse
 
 from app.db import delete_lead, init_db, list_leads, save_lead
 from app.pipeline import qualify_lead
-from app.schemas import LeadInput, LeadRecord
+from app.researcher import research_company_url
+from app.schemas import LeadInput, LeadRecord, ResearchDossier, ResearchRequest
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -49,6 +50,43 @@ def get_leads() -> list[LeadRecord]:
 @app.post("/api/leads/qualify", response_model=LeadRecord)
 def qualify_and_save(lead: LeadInput) -> LeadRecord:
     qualification, trace, metrics = qualify_lead(lead)
+    return save_lead(
+        company_name=lead.company_name,
+        website=lead.website,
+        description=lead.description,
+        qualification=qualification,
+        tool_trace=trace,
+        **metrics,
+    )
+
+
+@app.post("/api/leads/research", response_model=LeadRecord)
+def research_and_qualify(req: ResearchRequest) -> LeadRecord:
+    """Fetch public company pages, build a research dossier, grade with 6 parameters, and save."""
+    try:
+        dossier_dict = research_company_url(req.website, company_name=req.company_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    dossier = ResearchDossier(**dossier_dict)
+    combined_desc = " ".join(
+        part for part in [
+            dossier.summary,
+            " ".join(dossier.tech_stack),
+            " ".join(dossier.buying_intent_evidence),
+            req.notes.strip(),
+        ] if part
+    )
+    if len(combined_desc.strip()) < 10:
+        combined_desc = f"Public website research for {dossier.company_name} ({dossier.domain})."
+
+    lead = LeadInput(
+        company_name=dossier.company_name,
+        website=dossier.website,
+        description=combined_desc[:2000],
+    )
+    qualification, trace, metrics = qualify_lead(lead)
+    qualification.research_dossier = dossier
     return save_lead(
         company_name=lead.company_name,
         website=lead.website,
