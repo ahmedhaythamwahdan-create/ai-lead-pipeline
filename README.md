@@ -1,6 +1,25 @@
 # AI Lead Research & Qualification Pipeline
 
-A flagship B2B lead qualification service built with **FastAPI**, **Pydantic v2**, and **SQLite**. It runs traceable deterministic tools, grades every prospect across a **6-parameter weighted rubric (0–100 + Grade A–D)**, flags disqualification risks, recommends the best outreach channel, and tracks token/latency/cost telemetry.
+A flagship B2B lead research and qualification service built with **FastAPI**, **Pydantic v2**, and **SQLite**. Pass either a company description (`POST /api/leads/qualify`) or just a **public website URL** (`POST /api/leads/research`) to collect a research dossier, grade the prospect across a **6-parameter weighted rubric (0–100 + Grade A–D)**, flag disqualification risks, and recommend the best outreach channel.
+
+> **Interactive Live Demo:** https://ahmedhaythamwahdan-create.github.io/ai-engineer-lab/
+
+## Public URL Researcher (`app/researcher.py`)
+
+Calling `POST /api/leads/research` safely crawls public pages (`/`, `/about`, `/about-us`, `/team`, `/leadership`, `/careers`) and extracts:
+- **Company Summary:** `<title>`, meta description, and cleaned visible text
+- **Social Links:** `LinkedIn`, `X/Twitter`, `YouTube`, `GitHub`, and `Instagram` profile URLs
+- **Tech Stack Clues:** `HubSpot`, `Salesforce`, `Intercom`, `Zendesk`, `Shopify`, `Stripe`, `Arabic / RTL`
+- **Public Buying-Intent Evidence:** Snippets matching hiring roles, AI/automation initiatives, funding/growth, *"Book a demo"*, and support load
+- **Public Decision Makers:** Leadership names & roles published in `schema.org` JSON-LD (`Person`) or `/team`/`/about` text
+- **SSRF Protection:** Blocks `localhost`, private/internal IPs, and non-`http(s)` schemes before making requests
+
+### Social Media Scraping & Compliance Note
+
+This project intentionally does **not** log into LinkedIn, X, or Instagram behind login walls, scrape private feeds, or bypass anti-bot/CAPTCHA checks — and it **never fabricates decision-maker names**. Instead, it follows compliant B2B enrichment practices:
+1. Extracts only **publicly available HTML** directly from the company's own website.
+2. Generates **one-click Google X-Ray search links** for LinkedIn decision makers, public social intent posts, and funding/hiring news.
+3. Supports an optional **`TAVILY_API_KEY`** in `.env` for live third-party web search results.
 
 ## 6-Parameter Grading Rubric (100 Points)
 
@@ -13,19 +32,17 @@ A flagship B2B lead qualification service built with **FastAPI**, **Pydantic v2*
 | **Data Confidence** | 0–10 | Profile completeness (valid URL, explicit headcount, descriptive context length) |
 | **Geo & Bilingual Fit** | 0–10 | MENA/Arabic/bilingual match (`10`), global market (`6`), local/unspecified (`3`) |
 
-Outputs also include: `grade` (`A`/`B`/`C`/`D`), `disqualification_risks`, `recommended_channel`, `next_best_action`, `suggested_subject_line`, and `tool_trace`.
-
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI[Pipeline Board UI] --> API[FastAPI /api/leads/qualify]
-    API --> T1[Tool: detect_tech_signals]
-    API --> T2[Tool: estimate_company_size]
-    API --> T3[Tool: calculate_icp_score 6-Param]
+    URL[Company URL / Notes] --> R[app/researcher.py + SSRF Guard]
+    R --> T1[Tool: detect_tech_signals]
+    R --> T2[Tool: estimate_company_size]
+    R --> T3[Tool: calculate_icp_score 6-Param]
     T1 & T2 & T3 --> LLM[Pydantic LeadQualification JSON]
-    LLM --> DB[(SQLite: leads + tool_trace)]
-    DB --> UI
+    LLM --> DB[(SQLite: leads + dossier + trace)]
+    DB --> UI[Pipeline Board + X-Ray Links]
 ```
 
 ## Quickstart
@@ -42,4 +59,4 @@ pytest -v
 ## Trade-offs & Next Steps
 
 - **SQLite vs. PostgreSQL**: SQLite keeps local setup zero-friction; swap `app/db.py` to **Supabase/Postgres** for multi-user deployment.
-- **Input Enrichment**: Qualifies pasted notes/descriptions; adding an async URL fetcher would automate website research.
+- **Browser Demo vs. Backend Crawler**: The GitHub Pages demo runs scoring and X-Ray link generation client-side due to browser CORS; run FastAPI locally/hosted for live HTML crawling (`POST /api/leads/research`).
