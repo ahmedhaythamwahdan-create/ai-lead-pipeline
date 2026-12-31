@@ -1,8 +1,21 @@
 # AI Lead Research & Qualification Pipeline
 
-A flagship B2B lead research and qualification service built with **FastAPI**, **Pydantic v2**, and **SQLite**. Pass either a company description (`POST /api/leads/qualify`) or just a **public website URL** (`POST /api/leads/research`) to collect a research dossier, grade the prospect across a **6-parameter weighted rubric (0–100 + Grade A–D)**, flag disqualification risks, and recommend the best outreach channel.
+Give it a company website or a description. It reads the public pages, scores the lead out of 100 across six parameters (grade A to D), flags risks and suggests an outreach angle.
 
-> **Interactive Live Demo:** https://ahmedhaythamwahdan-create.github.io/ai-engineer-lab/
+## How scoring works
+
+| Mode | Setting | What it does |
+| :--- | :--- | :--- |
+| Rules (default) | `LLM_PROVIDER=local` | Keyword matching. Fast and free, but it only recognises the words in its lists, so it misses leads described differently. |
+| Model | `LLM_PROVIDER=gemini` or `openai` | The model judges fit, pain and buying readiness against your target profile. Code adds up the score. |
+
+If a model call fails, the result says so and falls back to rules. Model mode has been tested against mocked responses only; its accuracy has not been measured yet.
+
+## Security
+
+- Website fetching blocks non-public addresses on every redirect hop and connects to the address it checked.
+- All crawled text is escaped before it is shown.
+- Set `APP_PASSWORD` before exposing the app. Writes are limited to 20 a minute per client.
 
 ## Public URL Researcher (`app/researcher.py`)
 
@@ -12,7 +25,7 @@ Calling `POST /api/leads/research` safely crawls public pages (`/`, `/about`, `/
 - **Tech Stack Clues:** `HubSpot`, `Salesforce`, `Intercom`, `Zendesk`, `Shopify`, `Stripe`, `Arabic / RTL`
 - **Public Buying-Intent Evidence:** Snippets matching hiring roles, AI/automation initiatives, funding/growth, *"Book a demo"*, and support load
 - **Public Decision Makers:** Leadership names & roles published in `schema.org` JSON-LD (`Person`) or `/team`/`/about` text
-- **SSRF Protection:** Blocks `localhost`, private/internal IPs, and non-`http(s)` schemes before making requests
+- **SSRF Protection:** see Security above
 
 ### Social Media Scraping & Compliance Note
 
@@ -59,4 +72,3 @@ pytest -v
 ## Trade-offs & Next Steps
 
 - **SQLite vs. PostgreSQL**: SQLite keeps local setup zero-friction; swap `app/db.py` to **Supabase/Postgres** for multi-user deployment.
-- **Browser Demo vs. Backend Crawler**: The GitHub Pages demo runs scoring and X-Ray link generation client-side due to browser CORS; run FastAPI locally/hosted for live HTML crawling (`POST /api/leads/research`).
