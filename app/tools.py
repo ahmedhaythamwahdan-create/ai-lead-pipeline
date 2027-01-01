@@ -22,12 +22,25 @@ BUYING_READINESS_KEYWORDS = [
 ]
 
 
+NEGATION = re.compile(r"\b(no|not|without|never|zero|don't|doesn't|isn't|aren't|won't)\b")
+
+
+def _affirmed(keyword: str, text: str, whole_word: bool = True) -> bool:
+    """True if the keyword appears at least once without a negation just before it in its sentence."""
+    pattern = rf"\b{re.escape(keyword)}\b" if whole_word else re.escape(keyword)
+    for match in re.finditer(pattern, text):
+        clause = re.split(r"[.;!?]|\bbut\b", text[: match.start()])[-1]
+        if not NEGATION.search(" ".join(clause.split()[-5:])):
+            return True
+    return False
+
+
 def detect_tech_signals(description: str, website: str = "") -> dict:
     """Scan company description and URL for buying and technical signals."""
     text = f"{description} {website}".lower()
     matched: list[str] = []
     for category, keywords in SIGNAL_KEYWORDS.items():
-        if any(re.search(rf"\b{re.escape(kw)}\b", text) for kw in keywords):
+        if any(_affirmed(kw, text) for kw in keywords):
             matched.append(category)
     return {"signals": matched, "signal_count": len(matched)}
 
@@ -60,8 +73,8 @@ def estimate_company_size(description: str) -> dict:
 def evaluate_buying_readiness(description: str, website: str = "") -> dict:
     """Assess urgency, readiness cues, and profile completeness for outreach timing."""
     text = description.lower()
-    pain_hits = [w for w in PAIN_KEYWORDS if w in text]
-    readiness_hits = [w for w in BUYING_READINESS_KEYWORDS if w in text]
+    pain_hits = [w for w in PAIN_KEYWORDS if _affirmed(w, text, whole_word=False)]
+    readiness_hits = [w for w in BUYING_READINESS_KEYWORDS if _affirmed(w, text, whole_word=False)]
     completeness_points = 0
     if website.strip().startswith("http"):
         completeness_points += 4
@@ -74,6 +87,18 @@ def evaluate_buying_readiness(description: str, website: str = "") -> dict:
         "readiness_signals": readiness_hits,
         "completeness_points": completeness_points,
     }
+
+
+def grade_score(total: int) -> tuple[int, str, str, str, str]:
+    """Turn a total into (score, tier, grade, channel, next action)."""
+    score = max(0, min(total, 100))
+    if score >= 75:
+        return score, "Hot", "A", "LinkedIn + Cold Email", "Book discovery call within 24h using tailored ROI audit."
+    if score >= 55:
+        return score, "Warm", "B", "Cold Email", "Send 2-step value sequence and enrich missing headcount/tech data."
+    if score >= 40:
+        return score, "Cold", "C", "Low-Touch Nurture", "Add to monthly newsletter or re-evaluate after funding/hiring."
+    return score, "Cold", "D", "Low-Touch Nurture", "Disqualify from active outbound queue to save SDR bandwidth."
 
 
 def calculate_icp_score(
@@ -113,7 +138,7 @@ def calculate_icp_score(
     data_pts = readiness["completeness_points"]
 
     # 6. Geo / Bilingual Fit (0-10)
-    geo_pts = 10 if "MENA / Multilingual" in signals else (6 if any(w in text for w in ["europe", "us", "canada", "uk", "global", "remote"]) else 3)
+    geo_pts = 10 if "MENA / Multilingual" in signals else (6 if any(w in text for w in ["europe", "usa", "canada", "united kingdom", "global", "remote"]) else 3)
 
     breakdown = [
         {"name": "ICP & Signal Alignment", "score": icp_pts, "max_score": 25, "rationale": f"{len(core_signals)} core buying signal(s) matched"},
@@ -124,20 +149,7 @@ def calculate_icp_score(
         {"name": "Geo & Bilingual Fit", "score": geo_pts, "max_score": 10, "rationale": "MENA/multilingual match" if geo_pts == 10 else ("Global market" if geo_pts == 6 else "Local / unspecified")},
     ]
 
-    fit_score = max(0, min(sum(p["score"] for p in breakdown), 100))
-
-    if fit_score >= 75:
-        tier, grade, channel = "Hot", "A", "LinkedIn + Cold Email"
-        next_action = "Book discovery call within 24h using tailored ROI audit."
-    elif fit_score >= 55:
-        tier, grade, channel = "Warm", "B", "Cold Email"
-        next_action = "Send 2-step value sequence and enrich missing headcount/tech data."
-    elif fit_score >= 40:
-        tier, grade, channel = "Cold", "C", "Low-Touch Nurture"
-        next_action = "Add to monthly newsletter or re-evaluate after funding/hiring."
-    else:
-        tier, grade, channel = "Cold", "D", "Low-Touch Nurture"
-        next_action = "Disqualify from active outbound queue to save SDR bandwidth."
+    fit_score, tier, grade, channel, next_action = grade_score(sum(p["score"] for p in breakdown))
 
     risks: list[str] = []
     if len(core_signals) == 0:

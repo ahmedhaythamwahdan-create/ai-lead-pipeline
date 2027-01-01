@@ -54,7 +54,7 @@
     <header>
       <div>
         <h1>AI Lead Research & Qualification Pipeline</h1>
-        <p class="subtitle">Deterministic tool calling → Pydantic structured JSON outputs → SQLite persistence → cost & latency trace.</p>
+        <p class="subtitle">Research a company website, score the lead, and keep a trace of how the score was reached.</p>
       </div>
       <button class="secondary" onclick="seedLeads()">Seed 5 Sample Leads</button>
     </header>
@@ -68,7 +68,12 @@
 
     <div class="grid">
       <section class="card">
-        <h2 style="font-size:1rem;color:var(--accent);">Qualify a Lead</h2>
+        <h2 style="font-size:1rem;color:var(--accent);">Research a Website</h2>
+        <label>Company website</label>
+        <input id="researchUrl" placeholder="https://example.com" />
+        <button class="primary" id="researchBtn" onclick="researchSite()">Research and Score</button>
+        <p id="researchMsg" class="muted" style="margin:8px 0 18px;"></p>
+        <h2 style="font-size:1rem;color:var(--accent);">Or Describe a Lead</h2>
         <label>Company Name</label>
         <input id="company" placeholder="e.g. Acme Support AI" />
         <label>Website (optional)</label>
@@ -87,6 +92,8 @@
   </div>
 
   <script>
+    const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
     async function loadLeads() {
       const res = await fetch("/api/leads");
       const leads = await res.json();
@@ -106,18 +113,18 @@
         const q = l.qualification;
         return `<div class="lead-card">
           <div class="lead-top">
-            <div><strong>${l.company_name}</strong> <span class="muted">· ${q.company_size_estimate}</span></div>
+            <div><strong>${esc(l.company_name)}</strong> <span class="muted">· ${esc(q.company_size_estimate)}</span></div>
             <div style="display:flex;align-items:center;gap:8px;">
               <span class="tier ${q.priority_tier}">${q.priority_tier} · ${q.fit_score}/100</span>
               <button class="danger" onclick="delLead(${l.id})">Delete</button>
             </div>
           </div>
-          <div class="tags">${(q.detected_signals || []).map(s => `<span class="tag">${s}</span>`).join("")}</div>
-          <p class="muted"><strong>Subject:</strong> ${q.suggested_subject_line}</p>
-          <p class="muted" style="margin-top:4px;"><strong>Angle:</strong> ${q.recommended_outreach_angle}</p>
+          <div class="tags">${(q.detected_signals || []).map(s => `<span class="tag">${esc(s)}</span>`).join("")}</div>
+          <p class="muted"><strong>Subject:</strong> ${esc(q.suggested_subject_line)}</p>
+          <p class="muted" style="margin-top:4px;"><strong>Angle:</strong> ${esc(q.recommended_outreach_angle)}</p>
           <details>
-            <summary>Inspect tool trace & telemetry (${l.latency_ms} ms · ${l.prompt_tokens + l.completion_tokens} tokens · provider: ${l.provider})</summary>
-            <pre>${JSON.stringify({ pain_points: q.pain_points, tool_trace: l.tool_trace }, null, 2)}</pre>
+            <summary>Inspect tool trace & telemetry (${l.latency_ms} ms · ${l.prompt_tokens + l.completion_tokens} tokens · provider: ${esc(l.provider)})</summary>
+            <pre>${esc(JSON.stringify({ pain_points: q.pain_points, tool_trace: l.tool_trace }, null, 2))}</pre>
           </details>
         </div>`;
       }).join("");
@@ -147,6 +154,29 @@
         loadLeads();
       } else {
         msg.textContent = "Error qualifying lead.";
+      }
+    }
+
+    async function researchSite() {
+      const msg = document.getElementById("researchMsg");
+      const btn = document.getElementById("researchBtn");
+      const website = document.getElementById("researchUrl").value.trim();
+      if (website.length < 4) { msg.textContent = "Enter a website address."; return; }
+      btn.disabled = true;
+      msg.textContent = "Reading public pages...";
+      try {
+        const res = await fetch("/api/leads/research", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ website }),
+        });
+        const data = await res.json();
+        msg.textContent = res.ok ? "Done." : (typeof data.detail === "string" ? data.detail : "Research failed.");
+        if (res.ok) loadLeads();
+      } catch {
+        msg.textContent = "Research failed.";
+      } finally {
+        btn.disabled = false;
       }
     }
 

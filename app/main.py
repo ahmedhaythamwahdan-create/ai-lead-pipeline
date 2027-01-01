@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from app.db import delete_lead, init_db, list_leads, save_lead
 from app.pipeline import qualify_lead
 from app.researcher import research_company_url
+from app.security import guard
 from app.schemas import LeadInput, LeadRecord, ResearchDossier, ResearchRequest
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -26,9 +27,12 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="AI Lead Research & Qualification Pipeline",
     version="1.0.0",
-    description="Structured LLM output (Pydantic), tool calling traces, SQLite persistence, and cost tracking.",
+    description="Website research and lead scoring, with traces stored in SQLite.",
     lifespan=lifespan,
 )
+
+
+app.middleware("http")(guard)
 
 
 @app.get("/", include_in_schema=False)
@@ -81,8 +85,8 @@ def research_and_qualify(req: ResearchRequest) -> LeadRecord:
         combined_desc = f"Public website research for {dossier.company_name} ({dossier.domain})."
 
     lead = LeadInput(
-        company_name=dossier.company_name,
-        website=dossier.website,
+        company_name=(dossier.company_name.strip() if len(dossier.company_name.strip()) >= 2 else dossier.domain)[:120],
+        website=dossier.website[:200],
         description=combined_desc[:2000],
     )
     qualification, trace, metrics = qualify_lead(lead)

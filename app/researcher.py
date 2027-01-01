@@ -9,15 +9,15 @@ discovery, plus optional Tavily API hook when `TAVILY_API_KEY` is configured.
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import re
-import socket
 from html import unescape
 from urllib.parse import quote_plus, urljoin, urlparse
 
 import httpx
+
+from app.net import UnsafeURL, resolve_public, safe_get
 
 SOCIAL_PATTERNS = {
     "linkedin": re.compile(r"https?://(?:www\.)?linkedin\.com/(?:company|school)/[A-Za-z0-9._%-]+", re.I),
@@ -64,23 +64,11 @@ MAX_BYTES = 350_000
 
 
 def is_safe_public_url(url: str) -> tuple[bool, str]:
-    """Validate URL scheme and block localhost/private/reserved IP addresses (SSRF guard)."""
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return False, "URL must start with http:// or https://"
-
-    host = parsed.hostname.lower()
-    if host in {"localhost"} or host.endswith(".local"):
-        return False, "Localhost URLs are blocked."
-
+    """True if the URL is http(s) and its host resolves only to public addresses."""
     try:
-        infos = socket.getaddrinfo(host, None)
-        for info in infos:
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                return False, f"Blocked non-public IP address ({ip})."
-    except socket.gaierror:
-        return False, "Could not resolve hostname."
+        resolve_public(url)
+    except UnsafeURL as exc:
+        return False, str(exc)
     return True, ""
 
 
@@ -241,18 +229,15 @@ def research_company_url(url: str, company_name: str = "") -> dict:
     headers = {"User-Agent": "AI-Lead-Research-Bot/1.0 (+portfolio-demo)"}
     errors: list[str] = []
 
-    with httpx.Client(timeout=6.0, follow_redirects=True, headers=headers) as client:
+    with httpx.Client(timeout=6.0, headers=headers, trust_env=False) as client:
         targets = [cleaned_url] + [urljoin(cleaned_url, path) for path in SAFE_SUBPATHS]
         for target in targets:
-            ok, _ = is_safe_public_url(target)
-            if not ok:
-                continue
             try:
-                resp = client.get(target)
-                if resp.status_code == 200 and "text/html" in resp.headers.get("content-type", ""):
-                    pages_html[target] = resp.text[:MAX_BYTES]
-            except httpx.HTTPError as exc:
-                errors.append(f"{target}: {exc.__class__.__name__}")
+                status, content_type, text = safe_get(client, target, MAX_BYTES)
+                if status == 200 and "text/html" in content_type:
+                    pages_html[target] = text
+            except (httpx.HTTPError, UnsafeURL) as exc:
+                errors.append(f"{target}: {exc if isinstance(exc, UnsafeURL) else exc.__class__.__name__}")
                 if target == cleaned_url:
                     break
 

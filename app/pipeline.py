@@ -1,25 +1,18 @@
-"""Lead qualification pipeline combining deterministic tools with structured LLM output."""
+"""Lead qualification: keyword rules by default, model judgement when a provider is configured."""
 from __future__ import annotations
 
-import json
 import os
 import time
 
 import httpx
 from pydantic import ValidationError
 
+from app.llm import DEFAULT_MODELS, Judgement, judge
 from app.schemas import LeadInput, LeadQualification, ScoreParameter, ToolCallTrace
-from app.tools import calculate_icp_score, detect_tech_signals, estimate_company_size
+from app.tools import calculate_icp_score, detect_tech_signals, estimate_company_size, grade_score
 
-MODEL_PRICING_PER_1K = {
-    "local": (0.0, 0.0),
-    "gpt-4o-mini": (0.00015, 0.0006),
-    "gemini-2.0-flash": (0.0001, 0.0004),
-}
-
-
-def _estimate_tokens(text: str) -> int:
-    return max(1, len(text) // 4)
+# USD per 1K tokens (input, output). Models not listed are recorded as 0.
+MODEL_PRICING_PER_1K = {"gpt-4o-mini": (0.00015, 0.0006)}
 
 
 def _local_structured_synthesis(
@@ -67,6 +60,33 @@ def _local_structured_synthesis(
     )
 
 
+def _apply_judgement(base: LeadQualification, verdict: Judgement) -> LeadQualification:
+    judged = {
+        "ICP & Signal Alignment": (verdict.icp_fit, verdict.icp_reason),
+        "Pain & Urgency": (verdict.pain, verdict.pain_reason),
+        "Buying Readiness": (verdict.readiness, verdict.readiness_reason),
+    }
+    breakdown = [
+        ScoreParameter(name=p.name, score=judged[p.name][0], max_score=p.max_score, rationale=judged[p.name][1])
+        if p.name in judged else p
+        for p in base.score_breakdown
+    ]
+    score, tier, grade, channel, next_action = grade_score(sum(p.score for p in breakdown))
+    return base.model_copy(update={
+        "fit_score": score,
+        "priority_tier": tier,
+        "grade": grade,
+        "recommended_channel": channel,
+        "next_best_action": next_action,
+        "score_breakdown": breakdown,
+        "pain_points": verdict.pain_points,
+        "recommended_outreach_angle": verdict.outreach_angle,
+        "suggested_subject_line": verdict.subject_line,
+        "disqualification_risks": [],
+        "reasoning": f"Grade {grade} ({score}/100): {verdict.icp_reason}",
+    })
+
+
 def qualify_lead(lead: LeadInput) -> tuple[LeadQualification, list[ToolCallTrace], dict]:
     """Execute tool calls, produce validated LeadQualification JSON, and return telemetry."""
     start = time.perf_counter()
@@ -107,68 +127,34 @@ def qualify_lead(lead: LeadInput) -> tuple[LeadQualification, list[ToolCallTrace
     ]
 
     provider = os.getenv("LLM_PROVIDER", "local").lower()
-    openai_key = os.getenv("OPENAI_API_KEY", "")
-    openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-    prompt = json.dumps(
-        {
-            "company": lead.company_name,
-            "website": lead.website,
-            "description": lead.description,
-            "target_icp": lead.target_icp,
-            "tool_results": {
-                "signals": signals_res,
-                "size": size_res,
-                "score": score_res,
-            },
-            "schema": LeadQualification.model_json_schema(),
-        },
-        indent=2,
-    )
+    qualification = _local_structured_synthesis(lead, signals_res, size_res, score_res)
+    used_provider, used_model = "rules", "rules"
+    prompt_tokens = completion_tokens = 0
 
-    qualification: LeadQualification | None = None
-    prompt_tokens = _estimate_tokens(prompt)
-    completion_tokens = 0
-    used_provider = "local"
-    used_model = "local"
-
-    # Step 2: Optional LLM structured output with Pydantic validation & safe fallback
-    if provider == "openai" and openai_key:
+    # Step 2: with a model configured, it judges fit, pain and readiness; code does the arithmetic.
+    if provider in DEFAULT_MODELS:
         try:
-            resp = httpx.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {openai_key}"},
-                json={
-                    "model": openai_model,
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0.1,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": "Return ONLY a valid JSON object matching the provided LeadQualification schema.",
-                        },
-                        {"role": "user", "content": prompt},
-                    ],
+            verdict, used_model, prompt_tokens, completion_tokens = judge(
+                provider,
+                {
+                    "company": lead.company_name,
+                    "website": lead.website,
+                    "description": lead.description,
+                    "target_customer_profile": lead.target_icp,
                 },
-                timeout=25.0,
             )
-            resp.raise_for_status()
-            data = resp.json()
-            raw_json = data["choices"][0]["message"]["content"]
-            qualification = LeadQualification.model_validate_json(raw_json)
-            usage = data.get("usage", {})
-            prompt_tokens = usage.get("prompt_tokens", prompt_tokens)
-            completion_tokens = usage.get("completion_tokens", _estimate_tokens(raw_json))
-            used_provider = "openai"
-            used_model = openai_model
-        except (httpx.HTTPError, ValidationError, KeyError, ValueError):
-            qualification = None
+            qualification = _apply_judgement(qualification, verdict)
+            used_provider = provider
+        except (httpx.HTTPError, RuntimeError, ValidationError, KeyError, IndexError, ValueError) as exc:
+            # Never present a rules result as a model result.
+            used_provider = f"rules ({provider} failed: {exc.__class__.__name__})"
+            used_model = "rules"
+            qualification.disqualification_risks.append(
+                f"The {provider} call failed, so this score uses keyword rules only."
+            )
 
-    if qualification is None:
-        qualification = _local_structured_synthesis(lead, signals_res, size_res, score_res)
-        completion_tokens = _estimate_tokens(qualification.model_dump_json())
-
-    in_price, out_price = MODEL_PRICING_PER_1K.get(used_model, (0.0, 0.0))
-    est_cost = round((prompt_tokens / 1000) * in_price + (completion_tokens / 1000) * out_price, 6)
+    price = MODEL_PRICING_PER_1K.get(used_model)
+    est_cost = round((prompt_tokens * price[0] + completion_tokens * price[1]) / 1000, 6) if price else 0.0
     latency_ms = int((time.perf_counter() - start) * 1000)
 
     metrics = {
